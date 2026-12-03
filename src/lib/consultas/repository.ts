@@ -7,7 +7,7 @@ import { type BancoSql, type TransacaoSql, linhas } from "../db/porta";
 import { agendaHorarios, agendaReservas } from "../db/schema/agenda-consultas";
 import { vivos, travaDeColisao } from "../db/soft-delete";
 import { horariosDoDia, dataConsultaSchema } from "./calendario";
-import { identidadeConsultaSchema, instanciaConsultaSchema, reservaConsultaSchema, type HorarioConsulta, type Consulta } from "./schema";
+import { identidadeConsultaSchema, instanciaConsultaSchema, reservaInicialSchema, pacienteSchema, type HorarioConsulta, type Consulta } from "./schema";
 
 const camposReserva = sql`atendeia_agenda_horarios_reservas.id,horario_id AS "horarioId",instancia,inicio,fim,status,
   atendeia_agenda_horarios_reservas.updated_at AS "atualizadoEm",nome_completo AS "nomeCompleto",telefone,nascimento,idade::text AS idade,cep,rua,numero,complemento,bairro,cidade,uf`;
@@ -45,7 +45,7 @@ export async function listarConsultas(banco: BancoSql, entrada: unknown) {
     ORDER BY inicio,atendeia_agenda_horarios_reservas.created_at`)).map(normalizar);
 }
 export async function reservarConsulta(banco: BancoSql, entrada: unknown, contexto: { instancia: string; origem: string; identidade: string; autor: string }) {
-  const dados = reservaConsultaSchema.parse(entrada);
+  const dados = reservaInicialSchema.parse(entrada);
   const instancia = instanciaConsultaSchema.parse(contexto.instancia);
   const identidade = z.string().min(1).max(200).parse(contexto.identidade);
   const origem = z.string().min(1).max(200).parse(contexto.origem);
@@ -79,5 +79,21 @@ export async function cancelarConsulta(banco: BancoSql, entrada: unknown, autor:
       WHERE ${travaDeColisao(agendaReservas, alvo.id, new Date(alvo.atualizadoEm))} AND status='confirmada' RETURNING id`));
     if (!r) throw new ErroDeNegocio("A consulta foi alterada. Atualize a agenda.");
     await auditar(tx, r.id, "consulta_cancelada", autor); return r;
+  });
+}
+
+/** Completa só o endereço da própria reserva, sem criar nova vaga ou alterar data/identidade. */
+export async function completarCadastroConsulta(banco: BancoSql, entrada: { id: string; paciente: unknown }, contexto: { instancia: string; origem: string; autor: string }) {
+  const id = z.uuid().parse(entrada.id), paciente = pacienteSchema.parse(entrada.paciente);
+  const instancia = instanciaConsultaSchema.parse(contexto.instancia), autor = z.uuid().parse(contexto.autor);
+  const origem = z.string().min(1).max(200).parse(contexto.origem);
+  return banco.transaction(async tx => {
+    const atualizados = linhas(await tx.execute(sql`UPDATE atendeia_agenda_horarios_reservas
+      SET rua=${paciente.rua},numero=${paciente.numero},bairro=${paciente.bairro},cidade=${paciente.cidade},
+      complemento=${paciente.complemento},cep=${paciente.cep},uf=${paciente.uf},updated_at=clock_timestamp(),modified_by=${autor}
+      WHERE id=${id} AND instancia=${instancia} AND origem=${origem} AND status='confirmada' AND is_deleted=false
+        AND (rua='' OR (rua=${paciente.rua} AND numero=${paciente.numero} AND bairro=${paciente.bairro} AND cidade=${paciente.cidade} AND complemento=${paciente.complemento} AND cep=${paciente.cep} AND uf=${paciente.uf})) RETURNING id`));
+    if (!atualizados.length) throw new ErroDeNegocio("A consulta ou o cadastro foi alterado. A equipe precisa verificar o cadastro complementar.");
+    await auditar(tx,id,"consulta_cadastro_completado",autor);
   });
 }

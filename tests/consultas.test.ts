@@ -33,8 +33,8 @@ test("oferece somente vagas de quinta e entende horário com pergunta sem sair d
     assert.match(mensagens[2], /^Qual desses horários você prefere\?/u);
     assert.doesNotMatch(menu!, /informe outra data|dia específico|aguarde/i);
     assert.match((await conduzirCadastro(porta, "preco", "Quanto custa?"))!, /400,00/);
-    assert.match((await conduzirCadastro(porta, "escolha", escolha))!, /Vamos agendar/);
-    assert.match((await conduzirCadastro(porta, "aceite", "sim"))!, /nome completo/);
+    assert.match((await conduzirCadastro(porta, "escolha", escolha))!, /Salvador ou em Camaçari/);
+    assert.match((await conduzirCadastro(porta, "unidade", "Salvador"))!, /nome completo/);
     const salvo = await porta.ler(); assert.equal(salvo?.horario?.id, vagas[5].id);
   }
 });
@@ -100,49 +100,37 @@ test("reserva persiste paciente, bloqueia duplicidade entre chips, audita e canc
     assert.equal(semOpcionais.telefone, ""); assert.equal(semOpcionais.cep, "");
   } finally { await cliente.close(); }
 });
-test("WhatsApp coleta além do histórico curto e só reserva após conferência explícita", async () => {
-  let estado: CadastroConsulta | null = null; let reservas = 0; let ativo = true;
+test("WhatsApp confirma a reserva antes do endereço e completa a mesma consulta", async () => {
+  let estado: CadastroConsulta | null = null, reservas = 0, completos = 0;
   const periodo = horariosDoDia(dia())[0];
   const vaga = { id: randomUUID(), ...periodo, atualizadoEm: new Date().toISOString(), disponivel: true };
-  const porta: PortaCadastroConsulta = { ler: async () => estado, salvar: async d => { estado = structuredClone(d); }, ativo: async () => ativo,
-    extrair: async (texto, campos) => { assert.ok(!campos.includes("uf")); return texto === "identificação" ? { nomeCompleto: paciente.nomeCompleto, idade: "36" }
-      : { rua: paciente.rua, numero: paciente.numero, bairro: paciente.bairro, cidade: paciente.cidade, complemento: "perto da praça" }; },
-    vagas: async () => [vaga], reservar: async (dados, identidade) => { reservas++; assert.equal(dados.dadosConferidos, true);
-      assert.equal(dados.paciente.telefone, ""); assert.equal(dados.paciente.cep, "");
-      assert.equal(dados.paciente.uf, "");
-      return { ...dados.paciente, id: identidade, horarioId: vaga.id, instancia: "teste", ...periodo, atualizadoEm: new Date().toISOString(), status: "confirmada" }; } };
-  assert.match((await conduzirCadastro(porta, "inicio", "Quero agendar", true))!, /Vamos agendar/);
-  assert.match((await conduzirCadastro(porta, "aceite", "sim"))!, /nome completo/);
-  const entradas = ["identificação", "endereço", "Salvador", "1"];
-  for (let i = 0; i < entradas.length; i++) {
-    const resposta = await conduzirCadastro(porta, `dado-${i}`, entradas[i]);
-    assert.equal(await conduzirCadastro(porta, `dado-${i}`, entradas[i]), resposta, "evento repetido não avança campo");
-    assert.equal(reservas, 0);
-    if (i === 0) { assert.match(resposta!, /endereço completo/); assert.doesNotMatch(resposta!, /UF|estado/); }
-    if (i === 1) assert.match(resposta!, /Salvador ou em Camaçari/);
-    if (i === 2) assert.match(resposta!, /horários livres/);
-    if (i === 3) {
-      const partes = mensagensDaConsulta(resposta!);
-      assert.equal(partes.length, 3);
-      assert.equal(partes[0], "Confira os dados antes de agendar.");
-      assert.match(partes[1], /^Nome: Paciente Exemplo\nIdade: 36 anos/);
-      assert.match(partes[1], /Endereço:.*\nData da consulta em Salvador:/);
-      assert.doesNotMatch(partes[1], /Telefone:|CEP|Confirma pra gente/);
-      assert.match(partes[2], /^Os dados e o horário estão corretos\? Confirma pra gente concluir o nosso agendamento\?/);
-    }
-  }
-  assert.match((await conduzirCadastro(porta, "duvida", "já agendou?")) ?? "fora do cadastro", /fora do cadastro/);
-  ativo = false; await assert.rejects(conduzirCadastro(porta, "pausa", "confirmo")); assert.equal(reservas, 0);
-  ativo = true;
-  assert.match((await conduzirCadastro(porta, "ressalva", "sim, mas o endereço está errado"))!, /Confira os dados/);
-  assert.equal(reservas, 0);
-  const confirmacao = (await conduzirCadastro(porta, "confirmacao", "Sim, está tudo certo."))!;
-  assert.match(confirmacao, /^Consulta confirmada:\nDia: \d{2}\/\d{2}\/\d{4}\nHorário: 08:00 \(horário de Brasília\)\nNome do paciente: Paciente Exemplo\nProtocolo:/);
-  assert.match(confirmacao, /O seu cadastro foi registrado em nosso sistema\./);
-  assert.equal(mensagensDaConsulta(confirmacao).length, 2);
-  assert.equal(mensagensDaConsulta(confirmacao)[1], "Chegue 20 minutos antes para fazer o cadastro presencial e agilizar seu atendimento.");
-  await conduzirCadastro(porta, "confirmacao", "confirmo"); assert.equal(reservas, 1);
+  const porta: PortaCadastroConsulta = { ler: async () => estado, salvar: async d => { estado = structuredClone(d); }, ativo: async () => true,
+    vagas: async () => [vaga], extrair: async (texto, campos) => {
+      if (texto === "identificação") { assert.deepEqual(campos,["nomeCompleto","idade"]); return { nomeCompleto: paciente.nomeCompleto, idade: "36" }; }
+      assert.equal(reservas,1,"endereço só é extraído depois de reservar");
+      return {rua:paciente.rua,numero:paciente.numero,bairro:paciente.bairro,cidade:paciente.cidade};
+    }, reservar: async (dados, identidade) => {
+      reservas++; assert.equal(dados.paciente.rua,""); assert.equal(dados.dadosConferidos,true);
+      return {...dados.paciente,id:identidade,horarioId:vaga.id,instancia:"teste",...periodo,atualizadoEm:new Date().toISOString(),status:"confirmada"};
+    }, completarCadastro: async (id,p) => { completos++; assert.equal(id,(await porta.ler())!.reservaId); assert.equal(p.rua,paciente.rua); }
+  };
+  await conduzirCadastro(porta,"inicio","Quero agendar",true);
+  assert.match((await conduzirCadastro(porta,"sim","sim"))!,/Salvador ou em Camaçari/);
+  assert.match((await conduzirCadastro(porta,"unidade","Salvador"))!,/horários livres/);
+  assert.match((await conduzirCadastro(porta,"horario","1"))!,/nome completo/);
+  const resumo = (await conduzirCadastro(porta,"dados","identificação"))!;
+  assert.match(resumo,/Data da consulta em Salvador/); assert.doesNotMatch(resumo,/Endereço:|Qual é o endereço/); assert.equal(reservas,0);
+  const resposta = (await conduzirCadastro(porta,"confirmacao","confirmo"))!;
+  assert.match(resposta,/Consulta confirmada/); assert.match(resposta,/endereço completo/);
+  assert.ok(resposta.indexOf("Consulta confirmada")<resposta.indexOf("endereço completo"));
+  assert.equal(mensagensDaConsulta(resposta).length,3);
+  assert.equal(await conduzirCadastro(porta,"confirmacao","confirmo"),resposta); assert.equal(reservas,1);
+  const duvida = (await conduzirCadastro(porta,"local-clinica","Onde?"))!;assert.match(duvida,/Bonvida/);assert.equal(reservas,1);
+  assert.match((await conduzirCadastro(porta,"endereco","endereço"))!,/Cadastro completado/);
+  assert.equal(completos,1);assert.equal(reservas,1);
+  await conduzirCadastro(porta,"endereco","endereço");assert.equal(completos,1);
 });
+
 test("vaga ocupada durante o cadastro oferece próxima vaga e exige nova concordância", async () => {
   const vagas = horariosDoDia(dia()).slice(0,2).map(p => ({ id: randomUUID(), ...p, atualizadoEm: new Date().toISOString(), disponivel: true }));
   let estado: CadastroConsulta = { id: randomUUID(), etapa: "conferencia", opcoes: vagas, horario: vagas[0], paciente };

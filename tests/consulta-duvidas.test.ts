@@ -18,7 +18,7 @@ for (const etapa of ["dados", "local", "horario", "conferencia"] as const) {
     assert.match(preco!, /400,00.*Pix.*430,00.*215,00/s);
     assert.ok(preco!.indexOf("400,00") < preco!.indexOf("Retomando seu agendamento:"));
     assert.match(preco!, /Retomando seu agendamento:/);
-    if (etapa === "dados") assert.match(preco!, /endereço completo/);
+    if (etapa === "dados") assert.doesNotMatch(preco!, /Qual é o endereço|informe rua/i);
     assert.doesNotMatch(preco!, /nome completo/);
     assert.equal(estado.etapa, etapa);
     assert.equal(consultas, 0);
@@ -57,7 +57,7 @@ for (const etapa of ["interesse", "dados", "horario", "local", "conferencia"] as
   if (etapa === "interesse") {
    assert.equal(await conduzirCadastro(porta, "plano", "Aceita meu plano?"), null);
    assert.equal(estado.etapa, "interesse");
-   assert.match((await conduzirCadastro(porta, "aceite", "sim"))!, /endereço completo/);
+   assert.match((await conduzirCadastro(porta, "aceite", "sim"))!, /Salvador ou em Camaçari/);
   }
  });
 }

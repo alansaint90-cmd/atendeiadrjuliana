@@ -20,26 +20,12 @@ test("extração estruturada aceita trechos literais e descarta dados inventados
   assert.equal(normalizarCampo("nascimento", "20 de fevereiro de 1990"), "1990-02-20");
   await assert.rejects(extrairCamposCadastro(config, "teste", ["nomeCompleto"], async () => Response.json({ status: "incomplete" })));
 });
-test("respostas parciais preservam campos e Camaçari não consulta nem reserva Salvador", async () => {
+test("Camaçari encaminha ao hospital antes de coletar cadastro", async () => {
   let estado: CadastroConsulta | null = null;
-  const porta: PortaCadastroConsulta = { ativo: async () => true, ler: async () => estado, salvar: async d => { estado = d; },
-    vagas: async () => { throw new Error("Não consultar Salvador"); }, reservar: async () => { throw new Error("Não reservar Salvador"); },
-    extrair: async texto => texto === "nome" ? { nomeCompleto: "Maria Exemplo" }
-      : texto === "data inválida" ? { idade: "4" }
-      : texto === "data" ? { idade: "36" }
-      : { rua: "Rua Exemplo", numero: "10", bairro: "Centro", cidade: "Camaçari", uf: "BA" } };
-  await conduzirCadastro(porta, "1", "Quero agendar", true);
-  await conduzirCadastro(porta, "aceite", "sim");
-  const parcial = await conduzirCadastro(porta, "2", "nome");
-  assert.match(parcial!, /Qual é a sua idade/); assert.doesNotMatch(parcial!, /nome completo/);
-  await conduzirCadastro(porta, "3", "data inválida");
-  assert.equal((await porta.ler())?.paciente.idade, undefined);
-  assert.match((await conduzirCadastro(porta, "4", "data"))!, /endereço completo/);
-  assert.match((await conduzirCadastro(porta, "5", "endereço"))!, /Salvador ou em Camaçari/);
-  assert.equal((await porta.ler())?.paciente.cidade, "Camaçari", "cidade residencial não escolhe a clínica");
-  assert.match((await conduzirCadastro(porta, "6", "Camaçari"))!, /3621-4575/);
-  assert.equal((await porta.ler())?.etapa, "encerrado");
-  assert.deepEqual((await porta.ler())?.paciente, {});
+  const porta: PortaCadastroConsulta = { ativo: async () => true, ler: async () => estado, salvar: async d => { estado=d; }, vagas: async () => {throw Error("Não consultar Salvador");}, reservar: async () => {throw Error("Não reservar Salvador");}, extrair: async () => {throw Error("Não coletar endereço");} };
+  await conduzirCadastro(porta,"inicio","Quero agendar",true);await conduzirCadastro(porta,"sim","sim");
+  assert.match((await conduzirCadastro(porta,"unidade","Camaçari"))!,/3621-4575/);
+  assert.equal((await porta.ler())?.etapa,"encerrado");
 });
 
 test("aceite é obrigatório antes de extrair dados e recusa encerra sem reserva", async () => {
@@ -54,6 +40,6 @@ test("aceite é obrigatório antes de extrair dados e recusa encerra sem reserva
   assert.match((await conduzirCadastro(porta, "nao", "agora não"))!, /Tudo bem/);
   assert.equal((await porta.ler())?.etapa, "encerrado");
   await conduzirCadastro(porta, "novo", "Quero agendar", true);
-  assert.match((await conduzirCadastro(porta, "sim", "sim"))!, /nome completo/);
-  assert.equal((await porta.ler())?.etapa, "dados");
+  assert.match((await conduzirCadastro(porta, "sim", "sim"))!, /Salvador ou em Camaçari/);
+  assert.equal((await porta.ler())?.etapa, "local");
 });

@@ -4,7 +4,7 @@ import { agentKeys, owned, assertResult } from "../agent/redis";
 import { db } from "../db/client";
 import { systemUserId } from "../db/bootstrap";
 import { conduzirCadastro, type CadastroConsulta } from "./fluxo";
-import { consultarHorarios, reservarConsulta } from "./repository";
+import { consultarHorarios, reservarConsulta, completarCadastroConsulta } from "./repository";
 import { proximasQuintas, ordenarVagasParaOferta } from "./calendario";
 import type { HorarioConsulta } from "./schema";
 import type { AgentConfig } from "../agent/config";
@@ -29,6 +29,7 @@ export function cadastroDaConversa(client: Redis, token: string, mensagem: Incom
       }
       return ordenarVagasParaOferta(vagas).slice(0, 6);
     },
+    completarCadastro: (id, paciente) => completarCadastroConsulta(db(), { id, paciente }, { instancia, origem: mensagem.conversation, autor: systemUserId }),
     reservar: (dados, identidade) => reservarConsulta(db(), dados, { instancia, origem: mensagem.conversation,
       identidade: `whatsapp:${mensagem.conversation}:${identidade}`, autor: systemUserId }),
   }, mensagem.identity, texto, iniciar);

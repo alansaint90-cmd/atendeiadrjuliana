@@ -381,9 +381,9 @@ function analyzeFile(file) {
     findings.push({ level: "error", id: "consulta-coleta", file: rel, line: 1,
       msg: "Coleta exige campos pendentes, escolha de unidade e divisão do menu e da conferência em mensagens." });
   }
-  if (rel === "src/lib/consultas/repository.ts" && (!/reservaConsultaSchema.parse/.test(content) || !/FOR UPDATE/.test(content) || !/await auditar\(tx, id, "consulta_confirmada"/.test(content))) {
+  if (rel === "src/lib/consultas/repository.ts" && (!/reserva(?:Consulta|Inicial)Schema\.parse/.test(content) || !/FOR UPDATE/.test(content) || !/await auditar\(tx, id, "consulta_confirmada"/.test(content))) {
     findings.push({ level: "error", id: "consulta-confirmacao", file: rel, line: 1,
-      msg: "Reservas exigem cadastro completo validado, trava da vaga e auditoria na mesma transação." });
+      msg: "Reservas exigem identificação validada, confirmação explícita, trava da vaga e auditoria na mesma transação; endereço é complementar." });
   }
   if (rel === "src/lib/agent/processor.ts" && (!/deveConsultarAgenda\([^\n]+, historico\)/.test(content) || !/if \(consulta\) partes = mensagensDaConsulta\(reply\)/.test(content))) {
     findings.push({ level: "error", id: "consulta-disponibilidade", file: rel, line: 1,

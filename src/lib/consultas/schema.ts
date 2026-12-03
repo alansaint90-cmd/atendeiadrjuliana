@@ -15,10 +15,20 @@ export const pacienteSchema = z.strictObject({
   rua: texto("a rua"), numero: texto("o número ou s/n", 20), complemento: z.string().trim().max(100),
   bairro: texto("o bairro"), cidade: texto("a cidade"), uf: z.enum(["","AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG","PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"], { error: "Estado inválido." }).default(""),
 }).refine(p => Boolean(p.idade || p.nascimento), { path: ["idade"], message: "Informe a idade do paciente em anos completos." });
+/** A reserva requer identificação; endereço é complementado após a confirmação. */
+export const pacienteAgendamentoSchema = z.strictObject({
+  ...pacienteSchema.shape,
+  rua: pacienteSchema.shape.rua.or(z.literal("")).default(""),
+  numero: pacienteSchema.shape.numero.or(z.literal("")).default(""),
+  bairro: pacienteSchema.shape.bairro.or(z.literal("")).default(""),
+  cidade: pacienteSchema.shape.cidade.or(z.literal("")).default(""),
+  complemento: pacienteSchema.shape.complemento.default(""),
+}).refine(p => Boolean(p.idade || p.nascimento), { path: ["idade"], message: "Informe a idade do paciente em anos completos." }).refine(p => [p.rua,p.numero,p.bairro,p.cidade].every(Boolean) || [p.rua,p.numero,p.bairro,p.cidade].every(v => v === ""), "Informe o endereço completo ou deixe para o cadastro posterior.");
 export type PacienteConsulta = z.infer<typeof pacienteSchema>;
 export const instanciaConsultaSchema = texto("a instância", 100);
 export const identidadeConsultaSchema = z.strictObject({ id: z.uuid(), atualizadoEm: z.iso.datetime({ offset: true }) });
 export const reservaConsultaSchema = z.strictObject({ horarioId: z.uuid(), paciente: pacienteSchema, dadosConferidos: z.literal(true, { error: "Confira os dados antes de confirmar a consulta." }) });
+export const reservaInicialSchema = reservaConsultaSchema.extend({ paciente: pacienteAgendamentoSchema });
 export interface HorarioConsulta { id: string; inicio: string; fim: string; atualizadoEm: string; disponivel: boolean }
 export interface Consulta extends PacienteConsulta { id: string; horarioId: string; instancia: string; inicio: string; fim: string; atualizadoEm: string; status: "confirmada" | "cancelada" }
 export const formatarConsulta = (inicio: string) => new Date(inicio).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" });

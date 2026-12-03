@@ -38,7 +38,7 @@ test("áudio transcrito percorre o cadastro real e entende idade por extenso", a
   const resultado = await processMessage({ identity: "audio", conversation: "teste", number: "5511999999999", timestamp: agora / 1000, text: "", audio: { id: "audio" } }, config, {
     read: async () => entrega, write: async d => { entrega = d; }, complete: async d => { entrega = d; }, history: async () => [], enabled: async () => true,
     transcribe: async () => transcricao, cadastroConsulta: (texto, iniciar) => conduzirCadastro(porta, "audio", texto, iniciar),
-    generate: async () => { throw new Error("Não delegar dados ao prompt"); }, send: async (_config, _numero, texto) => { assert.match(texto, /endereço completo/); return "envio-mock"; },
+    generate: async () => { throw new Error("Não delegar dados ao prompt"); }, send: async (_config, _numero, texto) => { assert.match(texto, /Salvador ou em Camaçari/); assert.doesNotMatch(texto, /Qual é o endereço/); return "envio-mock"; },
   });
   assert.equal(resultado, "enviada");
   assert.equal(cadastro.paciente.idade, "36");
@@ -63,7 +63,7 @@ test("escolha não reserva antes da conferência nem troca silenciosamente a dat
   }
   await conduzirCadastro(porta, "escolha", "dia vinte e dois de outubro às oito horas");
   assert.equal(estado.horario?.id, "1");
-  assert.equal(estado.etapa, "interesse");
+  assert.equal(estado.etapa, "local");
 });
 test("respeita o delay configurado, inclusive zero", () => {
   assert.equal(deveAguardarResposta(5, agora / 1000, agora + 4999), true);
