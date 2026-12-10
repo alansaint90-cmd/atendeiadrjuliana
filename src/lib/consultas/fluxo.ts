@@ -3,8 +3,20 @@ import { ErroDeNegocio } from "../acao";
 import { pacienteSchema, pacienteAgendamentoSchema, formatarConsulta, type PacienteConsulta, type HorarioConsulta, type Consulta } from "./schema";
 import { interpretarEscolha } from "./escolha";
 import { HORARIOS_CONSULTA } from "./calendario";
-import { camposPendentes, perguntaDados, perguntaIdentificacao, perguntaLocal, normalizarCampo, type CampoPaciente } from "./coleta";
+import { camposPendentes, perguntaDados, perguntaLocal, normalizarCampo, type CampoPaciente } from "./coleta";
 
+export const perguntaCorrecao = "O que você gostaria de corrigir?";
+const pedidoCorrecao = (texto: string) => /^(?:(?:eu )?(?:quero|gostaria de|preciso|pode|poderia|vamos)\s+)?(?:cor+igir|alterar|mudar|atualizar)\b|^(?:nao|nao esta correto|os dados estao errados)[.!?]*$/u.test(normalizarPergunta(texto).trim());
+type CampoCorrecao = CampoPaciente | "endereco";
+function campoSolicitado(texto: string): CampoCorrecao | undefined {
+  const t = normalizarPergunta(texto).trim().replace(/[.!?]+$/u, "").replace(/^(?:(?:eu )?(?:quero|gostaria de|preciso|pode|poderia|vamos)\s+)?(?:cor+igir|alterar|mudar|atualizar)\s+/u, "").replace(/^(?:(?:o|a|meu|minha|do paciente)\s+)+/u, "");
+  const campos: Record<string,CampoCorrecao> = {nome:"nomeCompleto","nome completo":"nomeCompleto",telefone:"telefone",celular:"telefone",whatsapp:"telefone",idade:"idade",endereco:"endereco",rua:"rua",numero:"numero",bairro:"bairro",cidade:"cidade",complemento:"complemento","ponto de referencia":"complemento",cep:"cep"};
+  return Object.hasOwn(campos,t) ? campos[t] : undefined;
+}
+function perguntaCampo(campo?: CampoCorrecao): string {
+  const perguntas: Partial<Record<CampoCorrecao,string>> = { nomeCompleto:"Qual é o nome completo correto do paciente?",telefone:"Qual é o telefone correto, com DDD?",idade:"Qual é a idade correta do paciente?",endereco:"Qual é o endereço correto do paciente? Informe rua, número, bairro e cidade.",rua:"Qual é a rua correta?",numero:"Qual é o número correto?",bairro:"Qual é o bairro correto?",cidade:"Qual é a cidade correta?",complemento:"Qual é o complemento correto?",cep:"Qual é o CEP correto?" };
+  return campo ? perguntas[campo] ?? perguntaCorrecao : perguntaCorrecao;
+}
 export const perguntaInteresse = "Vamos agendar a sua consulta?";
 const campos = ["nomeCompleto", "telefone", "idade", "cep", "rua", "numero", "complemento", "bairro", "cidade"] as const;
 const normalizarPergunta = (texto: string) => texto.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -20,8 +32,8 @@ const valorConsulta = "O valor da consulta com a Dra. Juliana em Salvador é R$ 
 const enderecoClinica = "Clínica Bonvida — Av. Professor Magalhães Neto, nº 1541, Bloco A, 7º andar, sala 7024. Centro Médico do Hospital da Bahia, Pituba, Salvador/BA.";
 const avisoChegada = "Chegue 20 minutos antes para fazer o cadastro presencial e agilizar seu atendimento.";
 const contatoCamacari = "Em Camaçari, a Dra. Juliana atende no Hospital SEMERGE. Para agendar, fale diretamente pelo WhatsApp: (71) 3621-4575.\nhttps://api.whatsapp.com/send?phone=557136214575\nO hospital confirma os horários e as condições da consulta.";
-export interface CadastroConsulta { id: string; etapa: "interesse" | "horario" | "dados" | "local" | "conferencia" | "pos_cadastro" | "encerrado"; opcoes: HorarioConsulta[]; local?: "salvador";
-  reservaId?: string; horario?: HorarioConsulta; paciente: Partial<PacienteConsulta>; ultimaMensagem?: string; ultimaResposta?: string }
+export interface CadastroConsulta { id: string; etapa: "interesse" | "horario" | "dados" | "local" | "conferencia" | "correcao" | "pos_cadastro" | "encerrado"; opcoes: HorarioConsulta[]; local?: "salvador";
+  campoCorrecao?: CampoCorrecao; conferenciaCorrigida?: boolean; reservaId?: string; horario?: HorarioConsulta; paciente: Partial<PacienteConsulta>; ultimaMensagem?: string; ultimaResposta?: string }
 export interface PortaCadastroConsulta {
   ler(): Promise<CadastroConsulta | null>; salvar(dados: CadastroConsulta): Promise<void>;
   vagas(dia?: string, depoisDe?: string): Promise<HorarioConsulta[]>; reservar(dados: { horarioId: string; paciente: PacienteConsulta; dadosConferidos: true }, identidade: string): Promise<Consulta>;
@@ -40,21 +52,25 @@ export function mensagensDaConsulta(resposta: string): string[] {
   const menuDeVagas = partes[0].endsWith("👇") && /^1\. /u.test(partes[1] ?? "")
     && partes[2]?.startsWith("Qual desses horários você prefere?");
   const conferencia = partes[0] === "Confira os dados antes de agendar."
-    && partes[1]?.startsWith("Nome: ") && partes[2]?.startsWith("Os dados e o horário estão corretos?");
+    && partes[1]?.startsWith("Nome: ") && (partes[2]?.startsWith("Os dados e o horário estão corretos?") || partes[2]?.startsWith("Está tudo certo agora?"));
   return partes.length === 3 && (menuDeVagas || conferencia) ? partes : [resposta];
 }
 function pacienteParaReserva(p: Partial<PacienteConsulta>) {
+  const completo = pacienteSchema.safeParse({ ...p, complemento: p.complemento ?? "" });
+  if (completo.success) return completo.data;
   return pacienteAgendamentoSchema.parse({ ...p, rua: "", numero: "", bairro: "", cidade: "", complemento: "", cep: "", uf: "" });
 }
 function resumo(d: CadastroConsulta) {
   const p = pacienteParaReserva(d.paciente);
-  return `Confira os dados antes de agendar.\n\nNome: ${p.nomeCompleto}${p.telefone ? `\nTelefone: ${p.telefone}` : ""}\nIdade: ${p.idade ? p.idade + " anos" : "já registrada no cadastro anterior"}\nData da consulta em Salvador: ${formatarConsulta(d.horario!.inicio)} (horário de Brasília).\n\nOs dados e o horário estão corretos? Confirma pra gente concluir o nosso agendamento? Responda confirmo ou corrigir.`;
+  const endereco = [d.paciente.rua, d.paciente.numero, d.paciente.complemento, d.paciente.bairro, d.paciente.cidade, d.paciente.uf, d.paciente.cep].filter(Boolean).join(", ");
+  return `Confira os dados antes de agendar.\n\nNome: ${p.nomeCompleto}${p.telefone ? `\nTelefone: ${p.telefone}` : ""}\nIdade: ${p.idade ? p.idade + " anos" : "já registrada no cadastro anterior"}${endereco ? `\nEndereço: ${endereco}` : ""}\nData da consulta em Salvador: ${formatarConsulta(d.horario!.inicio)} (horário de Brasília).\n\n${d.conferenciaCorrigida ? "Está tudo certo agora? Responda confirmo para concluir o agendamento ou corrigir para alterar algum dado." : "Os dados e o horário estão corretos? Confirma pra gente concluir o nosso agendamento? Responda confirmo ou corrigir."}`;
 }
 export async function conduzirCadastro(porta: PortaCadastroConsulta, mensagemId: string, texto: string, iniciar = false): Promise<string | null> {
   let d = await porta.ler();
   if (d?.ultimaMensagem === mensagemId && d.ultimaResposta) return d.ultimaResposta;
+  const corrigir = Boolean(d && (d.etapa === "conferencia" || d.etapa === "correcao") && pedidoCorrecao(texto));
   const duvidas = informacoesSolicitadas(texto);
-  const informativa = Object.values(duvidas).some(Boolean);
+  const informativa = !corrigir && Object.values(duvidas).some(Boolean);
   if ((!d || d.etapa === "encerrado") && !iniciar && !informativa) return null;
   if (!await porta.ativo()) throw new Error("Cadastro pausado.");
   const identificacaoPendente = () => camposPendentes(d!.paciente).filter(c => c === "nomeCompleto" || c === "idade");
@@ -91,6 +107,7 @@ export async function conduzirCadastro(porta: PortaCadastroConsulta, mensagemId:
     if (emAndamento && d.etapa !== "interesse") {
       const retomada = d.etapa === "dados" || d.etapa === "pos_cadastro" ? perguntaAtual()
         : d.etapa === "local" ? perguntaLocal
+        : d.etapa === "correcao" ? perguntaCampo(d.campoCorrecao)
         : d.etapa === "conferencia" ? "Os dados e o horário apresentados estão corretos? Responda confirmo ou corrigir."
         : d.etapa === "horario" && !duvidas.horarios ? "Qual dos horários apresentados você prefere?" : null;
       if (retomada) respostas.push("Retomando seu agendamento: " + retomada);
@@ -153,12 +170,34 @@ export async function conduzirCadastro(porta: PortaCadastroConsulta, mensagemId:
     if (!opcao) return responder(menu(d.opcoes));
     d.horario = opcao; return avancar();
   }
+  if ((d.etapa === "conferencia" || d.etapa === "correcao") && corrigir) {
+    d.local ??= "salvador";
+    d.etapa = "correcao"; d.campoCorrecao = campoSolicitado(entrada);
+    return responder(perguntaCampo(d.campoCorrecao));
+  }
+  if (d.etapa === "correcao") {
+    const campo = campoSolicitado(entrada);
+    if (campo) { d.campoCorrecao = campo; return responder(perguntaCampo(campo)); }
+    if (!porta.extrair) throw new Error("Extração de cadastro indisponível.");
+    const permitidos: CampoPaciente[] = d.campoCorrecao === "endereco" ? ["rua", "numero", "bairro", "cidade", "complemento", "cep"] : d.campoCorrecao ? [d.campoCorrecao] : [...campos];
+    const extraidos = await porta.extrair(entrada, permitidos);
+    const alteracoes: Partial<PacienteConsulta> = {};
+    for (const campo of permitidos) {
+      if (extraidos[campo] === undefined || extraidos[campo] === "") continue;
+      const valor = pacienteSchema.shape[campo].safeParse(normalizarCampo(campo, extraidos[campo]!));
+      if (!valor.success) return responder(valor.error.issues[0].message + "\n" + perguntaCampo(d.campoCorrecao));
+      Object.assign(alteracoes, { [campo]: valor.data });
+    }
+    if (!Object.keys(alteracoes).length) return responder(perguntaCampo(d.campoCorrecao));
+    d.paciente = { ...d.paciente, ...alteracoes };
+    d.etapa = "conferencia"; d.conferenciaCorrigida = true; d.campoCorrecao = undefined;
+    return responder(resumo(d));
+  }
   if (entrada.includes("?")) return null;
   if (d.etapa === "conferencia") {
     // Cadastros anteriores à escolha de unidade já eram exclusivos de Salvador.
     d.local ??= "salvador";
-    if (/^(corrigir|não|nao)$/iu.test(entrada)) { d.paciente = {}; d.etapa = "dados"; return responder(perguntaIdentificacao); }
-    if (!/^(?:(?:sim[, ]+)?(?:confirmo|confirmar|est[aá] correto|est[aá] tudo (?:certo|correto)|os dados est[aã]o corretos|pode (?:agendar|confirmar))|sim)[.!]?$/iu.test(entrada)) return responder(resumo(d));
+    if (!/^(?:(?:sim[, ]+)?(?:confirmo|confirmar|est[aá] correto|est[aá] tudo (?:certo|correto)(?: agora)?|os dados est[aã]o corretos|pode (?:agendar|confirmar))|sim)[.!]?$/iu.test(entrada)) return responder(resumo(d));
     const paciente = pacienteParaReserva(d.paciente);
     try {
       if (!await porta.ativo()) throw new Error("Cadastro pausado.");

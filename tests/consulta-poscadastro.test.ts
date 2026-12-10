@@ -42,7 +42,7 @@ test("conversa antiga que aguardava endereço volta à confirmação do horário
  const porta:PortaCadastroConsulta={ler:async()=>estado,salvar:async d=>{estado=d;},ativo:async()=>true,vagas:async()=>[],reservar:async()=>{throw Error("Não reservar sem confirmação");},extrair:async()=>{throw Error("Não extrair endereço");}};
  assert.match((await conduzirCadastro(porta,"valor","Qual o valor?"))!,/400,00/);
  const resposta=(await conduzirCadastro(porta,"retomar","podemos continuar"))!;
- assert.match(resposta,/Data da consulta em Salvador/);assert.doesNotMatch(resposta,/Qual é o endereço|Endereço:/);assert.equal(estado.etapa,"conferencia");assert.equal(estado.paciente.nomeCompleto,"Paciente Exemplo");
+ assert.match(resposta,/Data da consulta em Salvador/);assert.doesNotMatch(resposta,/Qual é o endereço|Informe rua/);assert.equal(estado.etapa,"conferencia");assert.equal(estado.paciente.nomeCompleto,"Paciente Exemplo");
 });
 
 test("vaga ocupada não gera confirmação nem solicita endereço",async()=>{
